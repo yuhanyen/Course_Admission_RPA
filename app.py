@@ -362,8 +362,8 @@ def display_excel(file):
     # 提取姓名欄位的值存入列表
     name_list = df["姓名"].tolist() if "姓名" in df.columns else []
     return df, name_list
-
-with gr.Blocks() as demo:
+def setup_gradio_interface():
+  with gr.Blocks() as demo:
     gr.Markdown("# 訓用平台錄訓RPA #")
     with gr.Tab("設定參數"):
         with gr.Row():
@@ -454,5 +454,18 @@ with gr.Blocks() as demo:
 
     search_button.click(search_by_name, inputs=[search_name], outputs=[search_result, admission_status])
 
+  return demo
+    
+# First, try importing gradio. If it fails, attempt to install it.
+try:
+    import gradio as gr
+except ImportError:
+    import sys
+    import gradio as gr
 
-demo.launch(share=True)
+# Run the interface
+if __name__ == "__main__":
+    demo = setup_gradio_interface()
+    port = int(os.environ.get("PORT", 7860))
+    #demo.launch()
+    demo.launch(server_name="0.0.0.0", server_port=port)
