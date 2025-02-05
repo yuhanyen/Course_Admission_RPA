@@ -23,6 +23,8 @@ import pandas as pd
 import gradio as gr
 import ast
 import json
+import requests
+import os.path
 
 # 將時間轉換為統一格式
 def parse_taiwan_date(date_str):
