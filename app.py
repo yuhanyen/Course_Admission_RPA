@@ -26,6 +26,7 @@ import json
 import requests
 import os.path
 
+
 # 將時間轉換為統一格式
 def parse_taiwan_date(date_str):
     try:
@@ -72,19 +73,29 @@ def select_applicants(group_applicants, male_quota, female_quota):
 
 #file1 = "Google表單 - 生成式AI工作應用實務班(8_7台中) 課程報名表 (回覆)0706下載.xlsx"
 #file2 = "訓用平台表單 - 已報名清單0705下載.xlsx"
-#admitted_people = 20
+#admitted_people = 30
 #course_name = "GAI"
-#ratios_dict = "{'順序權重': 4, '機構權重': 30, '男性比率': 1, '女性比率': 1, '訓用平台': 1, '谷歌平台': 1}"
+#sorting_weight = "4"
+#institution_score = "30"
+#male_ratio = "1"
+#female_ratio = "1"
+#platform_ratio = "1"
+#google_ratio = "1"
+#area_score = "3"
+#island_score = "5"
+#blacklist_score = "30"
+#output_names = "['楊○修', '賴○偉', '沈○妏', '葉○湛', '溫○榆', '鄭○陽', '吳○雄', '陳○吏', '張○鈞', '陳○宇', '林○新', '林○芬', '李○鳴', '李○', '陸○菁', '葉○貞', '張○豪', '賴○龍', '陳○寬', '江○迪', '曾○靜', '張○誠', '張○中', '葉○貞', '陳○雯', '周○仁', '林○郁', '林○峰', '蘇○敏', '簡○婷', '詹○清', '楊○銘', '劉○瑜', '洪○軒', '陳○佑', '張○達', '李○璇', '薛○儒', '林○艷', '趙○翰', '藍○琪', '楊○捷', '黃○芳', '李○德', '楊○宇', '羅○強', '游○璋']"
 
-#combine_exce(file1, file2, admitted_people, course_name, )
+#combine_excel(file1, file2, admitted_people, course_name, sorting_weight, institution_score, male_ratio, female_ratio, platform_ratio, google_ratio, area_score, island_score, blacklist_score, output_names)
 
 # 合併兩個 Excel 檔案並處理報名數據
-def combine_excel(file1, file2, admitted_people, course_name, sorting_weight, institution_score, male_ratio, female_ratio, platform_ratio, google_ratio, area_score, island_score, blacklist_score):
+def combine_excel(file1, file2, admitted_people, course_name, sorting_weight, institution_score, male_ratio, female_ratio, platform_ratio, google_ratio, area_score, island_score, blacklist_score, output_names):
 
     global final_df  # 使用全局變數以便後續查找處理後的數據
 
     sorting_weight = int(sorting_weight) if str(sorting_weight).isdigit() else 1
     institution_score = int(institution_score) if str(institution_score).isdigit() else 3
+    blacklist_score = int(blacklist_score) if str(blacklist_score).isdigit() else 3
     male_ratio = int(male_ratio) if str(male_ratio).isdigit() else 1
     female_ratio = int(female_ratio) if str(female_ratio).isdigit() else 1
     platform_ratio = int(platform_ratio) if str(platform_ratio).isdigit() else 1
@@ -93,10 +104,10 @@ def combine_excel(file1, file2, admitted_people, course_name, sorting_weight, in
     island_score = int(island_score) if str(island_score).isdigit() else 5
 
     # 讀取兩個 Excel 檔案
-    df1 = pd.read_excel(file1.name)  # 讀取 GOOGLE 表單數據
-    df2 = pd.read_excel(file2.name)  # 讀取 訓用平台數據
-    #df1 = pd.read_excel(file1)  # 讀取 GOOGLE 表單數據
-    #df2 = pd.read_excel(file2)  # 讀取 訓用平台數據
+    #df1 = pd.read_excel(file1.name)  # 讀取 GOOGLE 表單數據
+    #df2 = pd.read_excel(file2.name)  # 讀取 訓用平台數據
+    df1 = pd.read_excel(file1)  # 讀取 GOOGLE 表單數據
+    df2 = pd.read_excel(file2)  # 讀取 訓用平台數據
 
     # 添加資料來源標籤
     df1['資料來源'] = 'GOOGLE表單'
@@ -182,9 +193,12 @@ def combine_excel(file1, file2, admitted_people, course_name, sorting_weight, in
     for keywords, score in add_score_rules.items():
        combined_df.loc[combined_df['機關合併'].str.contains(keywords, na=False), '分數'] += score
 
-    # 根據報名順序給予分數（報名順序越早，分數越高）
-    combined_df = combined_df.sort_values(by='分數', ascending=False).reset_index(drop=True)
+    # 檢查是否在黑名單中，若在則扣除 blacklist_score 分
+    output_names = ast.literal_eval(output_names)
+    combined_df.loc[combined_df['姓名合併'].isin(output_names), '分數'] -= blacklist_score
 
+    # 名單排序
+    combined_df = combined_df.sort_values(by='分數', ascending=False).reset_index(drop=True)
 
     # 計算錄取人數（平台來源比例預設 1:1）
     total_admitted = int(admitted_people)
@@ -344,15 +358,9 @@ def parameter_setting(weight_slider, institution_slider, gender_slider, platform
     area_score = int(area_slider)
     island_score = int(island_slider)
 
-    return f"""加分項：
-    報名順序權重：{sorting_weight}、偏遠加分：{area_score}、離島加分：{island_score}。
-
-    減分項：
-    同機構扣分：{institution_score}。黑名單扣分：{blacklist_score}。
-
-    比例項：
-    性別比例：男：{male_ratio}、女：{female_ratio}。
-    平台比例：Google平台：{google_ratio}、訓用平台：{platform_ratio}。""", sorting_weight, institution_score, male_ratio, female_ratio, platform_ratio, google_ratio, area_score, island_score, blacklist_score
+    return f"""加分項：報名順序權重：{sorting_weight}、偏遠加分：{area_score}、離島加分：{island_score}。
+    減分項：同機構扣分：{institution_score}。黑名單扣分：{blacklist_score}。
+    比例項：性別比例：男：{male_ratio}、女：{female_ratio}。平台比例：Google平台：{google_ratio}、訓用平台：{platform_ratio}。""", sorting_weight, institution_score, male_ratio, female_ratio, platform_ratio, google_ratio, area_score, island_score, blacklist_score
 
 def display_excel(file):
     if file is None:
@@ -364,100 +372,101 @@ def display_excel(file):
     # 提取姓名欄位的值存入列表
     name_list = df["姓名"].tolist() if "姓名" in df.columns else []
     return df, name_list
+
 def setup_gradio_interface():
-  with gr.Blocks() as demo:
-    gr.Markdown("# 訓用平台錄訓RPA #")
-    with gr.Tab("設定參數"):
-        with gr.Row():
-            gr.Markdown("### 報名順序加分權重調整<br>（0-4 倍率滑動調整）")
-            weight_slider = gr.Slider(0, 10, step=1, label="選擇權重", value=2)
-            weight_output = gr.Textbox(value=update_registration_order(2), label="當前報名順序", interactive=False)
-            weight_slider.change(update_registration_order, inputs=weight_slider, outputs=weight_output)
+      with gr.Blocks() as demo:
+        gr.Markdown("# 訓用平台錄訓RPA #")
+        with gr.Tab("設定參數"):
+            with gr.Row():
+                gr.Markdown("### 報名順序加分權重調整<br>（0-4 倍率滑動調整）")
+                weight_slider = gr.Slider(0, 10, step=1, label="選擇權重", value=2)
+                weight_output = gr.Textbox(value=update_registration_order(2), label="當前報名順序", interactive=False)
+                weight_slider.change(update_registration_order, inputs=weight_slider, outputs=weight_output)
 
-        with gr.Row():
-            gr.Markdown("### 偏遠地區加分調整：台東|臺東|花蓮")
-            area_slider = gr.Slider(0, 10, step=1, label="選擇加分", value=3)
-            area_output = gr.Textbox(value=update_area_ratio(3), label="偏遠地區加分調整", interactive=False)
-            area_slider.change(update_area_ratio, inputs=area_slider, outputs=area_output)
+            with gr.Row():
+                gr.Markdown("### 偏遠地區加分調整：台東|臺東|花蓮")
+                area_slider = gr.Slider(0, 10, step=1, label="選擇加分", value=3)
+                area_output = gr.Textbox(value=update_area_ratio(3), label="偏遠地區加分調整", interactive=False)
+                area_slider.change(update_area_ratio, inputs=area_slider, outputs=area_output)
 
-            gr.Markdown("### 離島地區加分調整：澎湖|蘭嶼|金門|馬祖|小琉球|綠島")
-            island_slider = gr.Slider(0, 10, step=1, label="選擇加分", value=5)
-            island_output = gr.Textbox(value=update_island_ratio(3), label="離島地區加分調整", interactive=False)
-            island_slider.change(update_island_ratio, inputs=island_slider, outputs=island_output)
+                gr.Markdown("### 離島地區加分調整：澎湖|蘭嶼|金門|馬祖|小琉球|綠島")
+                island_slider = gr.Slider(0, 10, step=1, label="選擇加分", value=5)
+                island_output = gr.Textbox(value=update_island_ratio(3), label="離島地區加分調整", interactive=False)
+                island_slider.change(update_island_ratio, inputs=island_slider, outputs=island_output)
 
-        with gr.Row():
-            gr.Markdown("### 同單位報名者超過二位後，報名者予扣分<br>（0-30 扣分滑動調整）")
-            institution_slider = gr.Slider(0, 30, step=1, label="選擇扣分", value=3)
-            institution_output = gr.Textbox(value=update_institution_order(3), label="同單位報名扣分", interactive=False)
-            institution_slider.change(update_institution_order, inputs=institution_slider, outputs=institution_output)
+            with gr.Row():
+                gr.Markdown("### 同單位報名者超過二位後，報名者予扣分<br>（0-30 扣分滑動調整）")
+                institution_slider = gr.Slider(0, 30, step=1, label="選擇扣分", value=3)
+                institution_output = gr.Textbox(value=update_institution_order(3), label="同單位報名扣分", interactive=False)
+                institution_slider.change(update_institution_order, inputs=institution_slider, outputs=institution_output)
 
-            gr.Markdown("### 黑名單報名者予扣分<br>（0-30 扣分滑動調整）")
-            blacklist_slider = gr.Slider(0, 30, step=1, label="選擇扣分", value=3)
-            blacklist_output = gr.Textbox(value=update_blacklist_order(3), label="黑名單報名者予扣分", interactive=False)
-            blacklist_slider.change(update_blacklist_order, inputs=blacklist_slider, outputs=blacklist_output)
+                gr.Markdown("### 黑名單報名者予扣分<br>（0-30 扣分滑動調整）")
+                blacklist_slider = gr.Slider(0, 30, step=1, label="選擇扣分", value=3)
+                blacklist_output = gr.Textbox(value=update_blacklist_order(3), label="黑名單報名者予扣分", interactive=False)
+                blacklist_slider.change(update_blacklist_order, inputs=blacklist_slider, outputs=blacklist_output)
 
-        with gr.Row():
-            gr.Markdown("### 性別比例調整<br>（男性：女性 = 2:0、2:1、1:1、1:2、0:2）")
-            gender_slider = gr.Slider(0, 4, step=1, label="選擇比例", value=2)
-            gender_output = gr.Textbox(value=update_gender_ratio(2), label="當前性別比例", interactive=False)
-            gender_slider.change(update_gender_ratio, inputs=gender_slider, outputs=gender_output)
+            with gr.Row():
+                gr.Markdown("### 性別比例調整<br>（男性：女性 = 2:0、2:1、1:1、1:2、0:2）")
+                gender_slider = gr.Slider(0, 4, step=1, label="選擇比例", value=2)
+                gender_output = gr.Textbox(value=update_gender_ratio(2), label="當前性別比例", interactive=False)
+                gender_slider.change(update_gender_ratio, inputs=gender_slider, outputs=gender_output)
 
-            gr.Markdown("### 報名來源比例調整<br>（Google表單：訓用平台 = 2:0、2:1、1:1、1:2、0:2）")
-            platform_slider = gr.Slider(0, 4, step=1, label="選擇比例", value=2)
-            platform_output = gr.Textbox(value=update_platform_ratio(2), label="當前平台比例", interactive=False)
-            platform_slider.change(update_platform_ratio, inputs=platform_slider, outputs=platform_output)
+                gr.Markdown("### 報名來源比例調整<br>（Google表單：訓用平台 = 2:0、2:1、1:1、1:2、0:2）")
+                platform_slider = gr.Slider(0, 4, step=1, label="選擇比例", value=2)
+                platform_output = gr.Textbox(value=update_platform_ratio(2), label="當前平台比例", interactive=False)
+                platform_slider.change(update_platform_ratio, inputs=platform_slider, outputs=platform_output)
 
-        setting_button = gr.Button("參數儲存")
-        setting_status = gr.Label(label="參數設定狀態：")
+            setting_button = gr.Button("參數儲存")
+            setting_status = gr.Label(label="參數設定狀態：")
 
-        with gr.Row():
-            txt_sorting_weight = gr.Textbox(label="順序權重", visible=False)
-            txt_institution_score = gr.Textbox(label="機構權重", visible=False)
-            txt_blacklist_score = gr.Textbox(label="黑名單權重", visible=False)
-            txt_area_score = gr.Textbox(label="偏遠地區", visible=False)
-            txt_island_score = gr.Textbox(label="離島地區", visible=False)
-            txt_male_ratio = gr.Textbox(label="男性比率", visible=False)
-            txt_female_ratio = gr.Textbox(label="女性比率", visible=False)
-            txt_platform_ratio = gr.Textbox(label="訓用平台", visible=False)
-            txt_google_ratio = gr.Textbox(label="谷歌平台", visible=False)
+            with gr.Row():
+                txt_sorting_weight = gr.Textbox(label="順序權重", visible=False)
+                txt_institution_score = gr.Textbox(label="機構權重", visible=False)
+                txt_blacklist_score = gr.Textbox(label="黑名單權重", visible=False)
+                txt_area_score = gr.Textbox(label="偏遠地區", visible=False)
+                txt_island_score = gr.Textbox(label="離島地區", visible=False)
+                txt_male_ratio = gr.Textbox(label="男性比率", visible=False)
+                txt_female_ratio = gr.Textbox(label="女性比率", visible=False)
+                txt_platform_ratio = gr.Textbox(label="訓用平台", visible=False)
+                txt_google_ratio = gr.Textbox(label="谷歌平台", visible=False)
 
-    with gr.Tab("錄訓黑名單"):
-        gr.Markdown("### 錄訓黑名單 ###")
-        file_blacklist_input = gr.File(label="上傳黑名單檔案")
-        output_blacklist_table = gr.Dataframe()
-        output_names = gr.Textbox(label="姓名列表", visible=False)
+        with gr.Tab("錄訓黑名單"):
+            gr.Markdown("### 錄訓黑名單 ###")
+            file_blacklist_input = gr.File(label="上傳黑名單檔案")
+            output_blacklist_table = gr.Dataframe()
+            output_names = gr.Textbox(label="姓名列表")
 
-    with gr.Tab("錄訓計算"):
-        course_name = gr.Textbox(label="請輸入課程名稱：")
-        admitted_people = gr.Number(label="請輸入錄取人數：")
-        file1 = gr.File(label="上傳GOOGLE表單檔案")
-        file2 = gr.File(label="上傳訓用平台檔案")
-        combine_button = gr.Button("兩表單合併計算")
-        total_people_display = gr.Label(label="報名總人數：")
-        total_admitted_people = gr.Label(label="錄取總人數：")
-        output = gr.File(label="合併後的 Excel 文件")
-        simplified_output = gr.File(label="簡化的錄取名單")
+        with gr.Tab("錄訓計算"):
+            course_name = gr.Textbox(label="請輸入課程名稱：")
+            admitted_people = gr.Number(label="請輸入錄取人數：")
+            file1 = gr.File(label="上傳GOOGLE表單檔案")
+            file2 = gr.File(label="上傳訓用平台檔案")
+            combine_button = gr.Button("兩表單合併計算")
+            total_people_display = gr.Label(label="報名總人數：")
+            total_admitted_people = gr.Label(label="錄取總人數：")
+            output = gr.File(label="合併後的 Excel 文件")
+            simplified_output = gr.File(label="簡化的錄取名單")
 
-    with gr.Tab("名單查詢"):
-    # 新增查詢姓名的欄位和查詢結果輸出
-        search_name = gr.Textbox(label="輸入姓名查詢：")
-        search_button = gr.Button("查詢")
-        admission_status = gr.Label(label="錄取狀態：")
-        search_result = gr.JSON(label="查詢結果：", value={})
+        with gr.Tab("名單查詢"):
+        # 新增查詢姓名的欄位和查詢結果輸出
+            search_name = gr.Textbox(label="輸入姓名查詢：")
+            search_button = gr.Button("查詢")
+            admission_status = gr.Label(label="錄取狀態：")
+            search_result = gr.JSON(label="查詢結果：", value={})
 
-    # 查詢姓名按鈕
-    setting_button.click(parameter_setting, inputs=[weight_slider, institution_slider, gender_slider, platform_slider, area_slider, island_slider, blacklist_slider],
-                         outputs=[setting_status, txt_sorting_weight, txt_institution_score, txt_male_ratio, txt_female_ratio, txt_platform_ratio, txt_google_ratio, txt_area_score, txt_island_score, txt_blacklist_score])
+        # 查詢姓名按鈕
+        setting_button.click(parameter_setting, inputs=[weight_slider, institution_slider, gender_slider, platform_slider, area_slider, island_slider, blacklist_slider],
+                            outputs=[setting_status, txt_sorting_weight, txt_institution_score, txt_male_ratio, txt_female_ratio, txt_platform_ratio, txt_google_ratio, txt_area_score, txt_island_score, txt_blacklist_score])
 
-    file_blacklist_input.change(display_excel, inputs=file_blacklist_input, outputs=[output_blacklist_table, output_names])
+        file_blacklist_input.change(display_excel, inputs=file_blacklist_input, outputs=[output_blacklist_table, output_names])
 
-    combine_button.click(combine_excel, inputs=[file1, file2, admitted_people, course_name, txt_sorting_weight, txt_institution_score, txt_male_ratio, txt_female_ratio, txt_platform_ratio, txt_google_ratio, txt_area_score, txt_island_score, txt_blacklist_score],
-                         outputs=[output, simplified_output, total_people_display, total_admitted_people])
+        combine_button.click(combine_excel, inputs=[file1, file2, admitted_people, course_name, txt_sorting_weight, txt_institution_score, txt_male_ratio, txt_female_ratio, txt_platform_ratio, txt_google_ratio, txt_area_score, txt_island_score, txt_blacklist_score, output_names],
+                            outputs=[output, simplified_output, total_people_display, total_admitted_people])
 
-    search_button.click(search_by_name, inputs=[search_name], outputs=[search_result, admission_status])
+        search_button.click(search_by_name, inputs=[search_name], outputs=[search_result, admission_status])
 
-  return demo
-    
+      return demo
+
 # First, try importing gradio. If it fails, attempt to install it.
 try:
     import gradio as gr
