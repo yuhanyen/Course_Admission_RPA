@@ -105,6 +105,78 @@ def precheck_constraints(enrolled_students, scored_df, total_num, f_ratio, m_rat
     )
     return log_text, gr.update(interactive=passed)
 
+def compute_scores_and_explanations(course_skills, student_df, enrolled_list, blacklist, remote_keywords, island_keywords):
+    enrolled_df = pd.DataFrame(enrolled_list)
+    results = []
+
+    student_df["電子信箱"] = student_df["電子信箱"].fillna("NaN").astype(str)
+    student_df["姓名"] = student_df["姓名"].fillna("NaN").astype(str)
+    all_skill_columns = student_df.columns.difference(["姓名", "電子信箱"])
+
+    for _, row in enrolled_df.iterrows():
+        name = row.get("userName", "NaN")
+        email = row.get("email", "NaN")
+        gender = row.get("gender", "")
+        organ = row.get("organ", "")
+        phone = row.get("phone", "")
+        mobile = row.get("mobile", "")
+
+        match = student_df[(student_df["姓名"] == name) & (student_df["電子信箱"] == email)]
+        if match.empty:
+            skill_status = {skill: 0 for skill in course_skills}
+            total_skills = 0
+        else:
+            skill_status = {skill: match.iloc[0].get(skill, 0) for skill in course_skills}
+            total_skills = match[all_skill_columns].iloc[0].sum()
+
+        lacking_skills = [skill for skill, val in skill_status.items() if val == 0]
+        score1 = len(lacking_skills) * 4
+
+        score2 = 0
+        region_score = []
+
+        if (any(k in organ for k in remote_keywords) or
+            check_prefix(remote_area_prefixes, phone) or
+            check_prefix(remote_area_prefixes, mobile)):
+            score2 += 3
+            region_score.append("住偏遠地區 → +3 分")
+
+        if (any(k in organ for k in island_keywords) or
+            check_prefix(island_area_prefixes, phone) or
+            check_prefix(island_area_prefixes, mobile)):
+            score2 += 5
+            region_score.append("住離島地區 → +5 分")
+
+        score3 = -3 if email in blacklist else 0
+        total_score = score1 + score2 + score3
+
+        explain_parts = []
+        if lacking_skills:
+            explain_parts.append(f"缺 {len(lacking_skills)} 項職能（{'、'.join(lacking_skills)}）")
+        else:
+            explain_parts.append("已具備課程所有職能")
+        if region_score:
+            explain_parts.extend(region_score)
+        if score3 < 0:
+            explain_parts.append("黑名單報名者 → 扣 3 分")
+
+        explanation = "，".join(explain_parts) + f" → 共得 {total_score} 分"
+
+        results.append({
+            "姓名": name,
+            "電子信箱": email,
+            "性別": gender,
+            "服務單位": organ,
+            "職能指標總和": total_skills,
+            "總分": total_score,
+            "說明": explanation,
+            "錄取狀態": "未錄取"
+        })
+
+    df = pd.DataFrame(results)
+    df.insert(0, "流水號", range(1, len(df) + 1))
+    return df.sort_values(by=["總分", "職能指標總和"], ascending=[False, True])
+
 # === Gradio UI ===
 def setup_gradio_interface():
     with gr.Blocks(title="課程報名與職能推薦分析") as demo:
