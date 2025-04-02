@@ -18,7 +18,7 @@ blacklist_names = [
 remote_area_keywords = ["台東", "臺東", "花蓮"]
 island_area_keywords = ["澎湖", "蘭嶼", "金門", "馬祖", "小琉球", "綠島"]
 remote_area_prefixes = ["038", "089"]
-island_area_prefixes = ["06", "082", "0826", "0836"]
+island_area_prefixes = ["082", "0826", "0836"]
 
 def check_prefix(prefixes, number):
     number = re.sub(r"[^0-9]", "", str(number))
