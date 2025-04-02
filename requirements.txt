@@ -1,2 +1,4 @@
 gradio
 openpyxl
+requests
+xlsxwriter
