@@ -106,111 +106,126 @@ def precheck_constraints(enrolled_students, scored_df, total_num, f_ratio, m_rat
     return log_text, gr.update(interactive=passed)
 
 # === Gradio UI ===
-with gr.Blocks(title="課程報名與職能推薦分析") as demo:
-    gr.Markdown("## 📥 上傳報名名單與學員職能指標")
+def setup_gradio_interface():
+    with gr.Blocks(title="課程報名與職能推薦分析") as demo:
+        gr.Markdown("## 📥 上傳報名名單與學員職能指標")
 
-    with gr.Row():
-        enrolled_file = gr.File(label="上傳：報名名單 CSV", file_types=[".csv"])
-        competency_file = gr.File(label="上傳：學員職能指標.xlsx", file_types=[".xlsx"])
+        with gr.Row():
+            enrolled_file = gr.File(label="上傳：報名名單 CSV", file_types=[".csv"])
+            competency_file = gr.File(label="上傳：學員職能指標.xlsx", file_types=[".xlsx"])
 
-    enroll_log = gr.Text(label="📋 報名資訊 Log", interactive=False)
+        enroll_log = gr.Text(label="📋 報名資訊 Log", interactive=False)
 
-    gr.Markdown("### 🧠 請輸入課程需具備的職能指標（最多三項）")
-    with gr.Row():
-        skill1 = gr.Textbox(label="職能指標 1", placeholder="例如：資料管理")
-        skill2 = gr.Textbox(label="職能指標 2", placeholder="例如：資訊政策與新知")
-        skill3 = gr.Textbox(label="職能指標 3", placeholder="可留空")
+        gr.Markdown("### 🧠 請輸入課程需具備的職能指標（最多三項）")
+        with gr.Row():
+            skill1 = gr.Textbox(label="職能指標 1", placeholder="例如：資料管理")
+            skill2 = gr.Textbox(label="職能指標 2", placeholder="例如：資訊政策與新知")
+            skill3 = gr.Textbox(label="職能指標 3", placeholder="可留空")
 
-    analyze_btn = gr.Button("🧮 分析職能推薦分數")
-    scored_table = gr.Dataframe(label="📊 個別學員推薦說明", wrap=True)
+        analyze_btn = gr.Button("🧮 分析職能推薦分數")
+        scored_table = gr.Dataframe(label="📊 個別學員推薦說明", wrap=True)
 
-    with gr.Row():
-        total_number = gr.Number(label="正取人數", value=30)
-        male_ratio = gr.Number(label="男性人數", value=20)
-        female_ratio = gr.Number(label="女性人數", value=10)
+        with gr.Row():
+            total_number = gr.Number(label="正取人數", value=30)
+            male_ratio = gr.Number(label="男性人數", value=20)
+            female_ratio = gr.Number(label="女性人數", value=10)
 
-    check_btn = gr.Button("🛡️ 資料檢查")
-    log_output = gr.Textbox(label="🪵 Log 訊息", lines=6, interactive=False)
-    select_btn = gr.Button("✅ 產生正取與候補名單", interactive=False)
-    final_selection = gr.Dataframe(label="🎉 正取名單")
-    waitlist_selection = gr.Dataframe(label="🕓 候補名單")
+        check_btn = gr.Button("🛡️ 資料檢查")
+        log_output = gr.Textbox(label="🪵 Log 訊息", lines=6, interactive=False)
+        select_btn = gr.Button("✅ 產生正取與候補名單", interactive=False)
+        final_selection = gr.Dataframe(label="🎉 正取名單")
+        waitlist_selection = gr.Dataframe(label="🕓 候補名單")
 
-    export_btn = gr.Button("⬇️ 匯出 Excel（含正取/候補）")
-    file_output = gr.File(label="下載 Excel 檔案")
-    export_log_output = gr.Textbox(label="📤 匯出狀態 Log", lines=2, interactive=False)
+        export_btn = gr.Button("⬇️ 匯出 Excel（含正取/候補）")
+        file_output = gr.File(label="下載 Excel 檔案")
+        export_log_output = gr.Textbox(label="📤 匯出狀態 Log", lines=2, interactive=False)
 
-    scored_result_state = gr.State()
-    enrolled_students_state = gr.State()
-    course_name_state = gr.State()
+        scored_result_state = gr.State()
+        enrolled_students_state = gr.State()
+        course_name_state = gr.State()
 
-    def load_enrolled_students_from_csv(file):
-        if file is None:
-            return [], "", ""
-        df = pd.read_csv(file)
-        df["姓名"] = df.get("姓名", "").fillna("NaN")
-        df["電子信箱"] = df.get("電子信箱", "").fillna("NaN")
-        students = [
-            {
-                "userName": row.get("姓名", "NaN"),
-                "email": row.get("電子信箱", "NaN"),
-                "gender": row.get("性別", ""),
-                "organ": row.get("機關名稱", ""),
-                "phone": row.get("聯絡電話", ""),
-                "mobile": row.get("聯絡手機", "")
-            } for _, row in df.iterrows()
-        ]
-        course_name = df["課程名稱"].dropna().iloc[0] if "課程名稱" in df.columns else "課程名單"
-        total_count = len(df)
-        male_count = len(df[df["性別"] == "男"])
-        female_count = len(df[df["性別"] == "女"])
-        log_text = f"📘 課程名稱：{course_name}\n👥 報名人數：{total_count} 位\n👨 男性：{male_count} 位\n👩 女性：{female_count} 位"
-        return students, log_text, course_name
+        def load_enrolled_students_from_csv(file):
+            if file is None:
+                return [], "", ""
+            df = pd.read_csv(file)
+            df["姓名"] = df.get("姓名", "").fillna("NaN")
+            df["電子信箱"] = df.get("電子信箱", "").fillna("NaN")
+            students = [
+                {
+                    "userName": row.get("姓名", "NaN"),
+                    "email": row.get("電子信箱", "NaN"),
+                    "gender": row.get("性別", ""),
+                    "organ": row.get("機關名稱", ""),
+                    "phone": row.get("聯絡電話", ""),
+                    "mobile": row.get("聯絡手機", "")
+                } for _, row in df.iterrows()
+            ]
+            course_name = df["課程名稱"].dropna().iloc[0] if "課程名稱" in df.columns else "課程名單"
+            total_count = len(df)
+            male_count = len(df[df["性別"] == "男"])
+            female_count = len(df[df["性別"] == "女"])
+            log_text = f"📘 課程名稱：{course_name}\n👥 報名人數：{total_count} 位\n👨 男性：{male_count} 位\n👩 女性：{female_count} 位"
+            return students, log_text, course_name
 
-    def analyze_competency(file, enrolled_students, skill1, skill2, skill3):
-        if file is None or not enrolled_students:
-            return pd.DataFrame(), None, ""
-        student_df = pd.read_excel(file)
-        gpt_course_skills = [s for s in [skill1, skill2, skill3] if s.strip() != ""]
-        if not gpt_course_skills:
-            return pd.DataFrame(), None, "⚠️ 請至少輸入一項職能指標"
-        scored = compute_scores_and_explanations(
-            course_skills=gpt_course_skills,
-            student_df=student_df,
-            enrolled_list=enrolled_students,
-            blacklist=blacklist_names,
-            remote_keywords=remote_area_keywords,
-            island_keywords=island_area_keywords
+        def analyze_competency(file, enrolled_students, skill1, skill2, skill3):
+            if file is None or not enrolled_students:
+                return pd.DataFrame(), None, ""
+            student_df = pd.read_excel(file)
+            gpt_course_skills = [s for s in [skill1, skill2, skill3] if s.strip() != ""]
+            if not gpt_course_skills:
+                return pd.DataFrame(), None, "⚠️ 請至少輸入一項職能指標"
+            scored = compute_scores_and_explanations(
+                course_skills=gpt_course_skills,
+                student_df=student_df,
+                enrolled_list=enrolled_students,
+                blacklist=blacklist_names,
+                remote_keywords=remote_area_keywords,
+                island_keywords=island_area_keywords
+            )
+            return scored, scored, gr.update()
+
+        enrolled_file.change(
+            fn=load_enrolled_students_from_csv,
+            inputs=[enrolled_file],
+            outputs=[enrolled_students_state, enroll_log, course_name_state]
         )
-        return scored, scored, gr.update()
 
-    enrolled_file.change(
-        fn=load_enrolled_students_from_csv,
-        inputs=[enrolled_file],
-        outputs=[enrolled_students_state, enroll_log, course_name_state]
-    )
+        analyze_btn.click(
+            fn=analyze_competency,
+            inputs=[competency_file, enrolled_students_state, skill1, skill2, skill3],
+            outputs=[scored_table, scored_result_state, enroll_log]
+        )
 
-    analyze_btn.click(
-        fn=analyze_competency,
-        inputs=[competency_file, enrolled_students_state, skill1, skill2, skill3],
-        outputs=[scored_table, scored_result_state, enroll_log]
-    )
+        check_btn.click(
+            fn=precheck_constraints,
+            inputs=[enrolled_students_state, scored_result_state, total_number, female_ratio, male_ratio],
+            outputs=[log_output, select_btn]
+        )
 
-    check_btn.click(
-        fn=precheck_constraints,
-        inputs=[enrolled_students_state, scored_result_state, total_number, female_ratio, male_ratio],
-        outputs=[log_output, select_btn]
-    )
+        select_btn.click(
+            fn=generate_final_list,
+            inputs=[scored_result_state, total_number, female_ratio, male_ratio],
+            outputs=[final_selection, waitlist_selection, scored_result_state, scored_table]
+        )
 
-    select_btn.click(
-        fn=generate_final_list,
-        inputs=[scored_result_state, total_number, female_ratio, male_ratio],
-        outputs=[final_selection, waitlist_selection, scored_result_state, scored_table]
-    )
+        export_btn.click(
+            fn=export_excel_file,
+            inputs=[final_selection, waitlist_selection, course_name_state],
+            outputs=[file_output, export_log_output]
+        )
 
-    export_btn.click(
-        fn=export_excel_file,
-        inputs=[final_selection, waitlist_selection, course_name_state],
-        outputs=[file_output, export_log_output]
-    )
+        return demo
 
-    demo.launch()
+# First, try importing gradio. If it fails, attempt to install it.
+try:
+    import gradio as gr
+except ImportError:
+    import sys
+    import gradio as gr
+
+# Run the interface
+if __name__ == "__main__":
+    demo = setup_gradio_interface()
+    port = int(os.environ.get("PORT", 7860))
+    #demo.launch()
+    demo.launch(server_name="0.0.0.0", server_port=port)
