@@ -1,12 +1,12 @@
-# 完整的 Gradio 程式，具備靜態職能輸入與分離匯出 Log
-
 import gradio as gr
 import pandas as pd
 import re
 import tempfile
 import os
+import csv
+from io import StringIO
+import requests
 
-# === 基本資料與關鍵字設定 ===
 blacklist_names = [
     "楊淵修", "賴元偉", "沈玟妏", "葉世湛", "溫柏榆", "鄭智陽", "吳錫雄", "陳星吏", "張智鈞", "陳春宇",
     "林錦新", "林惠芬", "李鳳鳴", "李葳", "陸淑菁", "葉莉貞", "張文豪", "賴俊龍", "陳美寬", "江可迪",
@@ -24,33 +24,39 @@ def check_prefix(prefixes, number):
     number = re.sub(r"[^0-9]", "", str(number))
     return any(number.startswith(p) for p in prefixes)
 
-def select_by_gender_ratio(df, female_to_male_ratio=(1, 1), total_count=6):
-    female_target = int((female_to_male_ratio[0] / sum(female_to_male_ratio)) * total_count)
-    male_target = total_count - female_target
+def generate_final_list(scored_df, total_num, f_count, m_count):
+    if scored_df.empty or "性別" not in scored_df.columns:
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
-    females = df[df["性別"] == "女"].sort_values(by=["總分", "職能指標總和"], ascending=[False, True])
-    males = df[df["性別"] == "男"].sort_values(by=["總分", "職能指標總和"], ascending=[False, True])
+    # 保持已排序的 dataframe（推薦總分高 → 職能總分低 → 報名順序早）
+    females = scored_df[scored_df["性別"] == "女"]
+    males = scored_df[scored_df["性別"] == "男"]
 
-    selected_females = females.head(female_target)
-    selected_males = males.head(male_target)
+    selected_females = females.head(f_count)
+    selected_males = males.head(m_count)
 
-    shortfall = total_count - (len(selected_females) + len(selected_males))
-    filler = df.drop(selected_females.index).drop(selected_males.index).head(shortfall) if shortfall > 0 else pd.DataFrame()
-    return pd.concat([selected_females, selected_males, filler]).sort_values(by=["總分", "職能指標總和"], ascending=[False, True])
+    selected_indices = set(selected_females.index).union(selected_males.index)
+    selected = pd.concat([selected_females, selected_males]).sort_index()
 
-def generate_final_list(scored_df, total_num, f_ratio, m_ratio):
-    scored_df = scored_df.reset_index(drop=False)
-    selected = select_by_gender_ratio(scored_df, (f_ratio, m_ratio), int(total_num))
+    shortfall = total_num - len(selected)
+    if shortfall > 0:
+        filler = scored_df.drop(index=selected_indices).head(shortfall)
+        selected = pd.concat([selected, filler])
+
+    selected = selected.drop_duplicates().sort_values(by=["推薦總分", "職能總分", "報名順序"], ascending=[False, True, True])
     selected["錄取狀態"] = ["正取 " + str(i + 1) for i in range(len(selected))]
 
-    selected_indices = selected["index"].tolist()
-    waitlist = scored_df[~scored_df["index"].isin(selected_indices)].copy()
+    waitlist = scored_df.drop(index=selected.index).copy()
     waitlist["錄取狀態"] = ["候補 " + str(i + 1) for i in range(len(waitlist))]
 
-    selected = selected.drop(columns="index")
-    waitlist = waitlist.drop(columns="index")
     updated = pd.concat([selected, waitlist], ignore_index=True)
+
     return selected, waitlist, updated, updated
+
+def handle_final_selection(scored_df, total_num, f_count, m_count):
+    if scored_df is None or scored_df.empty:
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+    return generate_final_list(scored_df, total_num, f_count, m_count)
 
 def export_excel_file(selected_df, waitlist_df, course_name="課程名單"):
     try:
@@ -63,7 +69,7 @@ def export_excel_file(selected_df, waitlist_df, course_name="課程名單"):
     except Exception as e:
         return None, f"❌ 匯出發生錯誤：{e}"
 
-def check_constraints_before_selection(enrolled_students, scored_df, total_num, f_ratio, m_ratio):
+def check_constraints_before_selection(enrolled_students, scored_df, total_num, f_count, m_count):
     log_msgs = []
     df = pd.DataFrame(enrolled_students)
     df["電子信箱"] = df["email"].fillna("NaN")
@@ -85,25 +91,54 @@ def check_constraints_before_selection(enrolled_students, scored_df, total_num, 
     female_count = df[df["gender"] == "女"].shape[0]
     total_count = len(df)
 
-    expected_female = int((f_ratio / (f_ratio + m_ratio)) * total_num)
-    expected_male = total_num - expected_female
-
     critical_errors = []
-    if expected_male > male_count:
-        critical_errors.append(f"❌ 正取男性 {expected_male} > 報名男性 {male_count}")
-    if expected_female > female_count:
-        critical_errors.append(f"❌ 正取女性 {expected_female} > 報名女性 {female_count}")
+    if m_count > male_count:
+        critical_errors.append(f"❌ 正取男性 {m_count} > 報名男性 {male_count}")
+    if f_count > female_count:
+        critical_errors.append(f"❌ 正取女性 {f_count} > 報名女性 {female_count}")
     if total_num > total_count:
         critical_errors.append(f"❌ 正取總人數 {total_num} > 報名總人數 {total_count}")
+    if (f_count + m_count) > total_num:
+        critical_errors.append(f"❌ 男女總人數 {f_count+m_count} > 正取總人數 {total_num}")
 
     all_logs = log_msgs + critical_errors
     return "\n".join(all_logs), len(critical_errors) == 0
 
-def precheck_constraints(enrolled_students, scored_df, total_num, f_ratio, m_ratio):
+def precheck_constraints(enrolled_students, scored_df, total_num, f_count, m_count):
     log_text, passed = check_constraints_before_selection(
-        enrolled_students, scored_df, total_num, f_ratio, m_ratio
+        enrolled_students, scored_df, total_num, f_count, m_count
     )
     return log_text, gr.update(interactive=passed)
+
+def call_api_and_fill_skills(course_input, course_profile, course_hour):
+    # 呼叫外部職能推薦 API
+    url = "https://rd-ai-knowledge-navigator.onrender.com/process"
+    headers = {"Content-Type": "application/json"}
+    data = {
+        "title": course_input,
+        "content": course_profile,
+        "hour": course_hour
+    }
+
+    try:
+        response = requests.post(url, json=data, headers=headers, timeout=50)
+        if response.status_code == 200:
+            response_json = response.json()
+            top_competencies = response_json.get("top_competencies", [])
+            if len(top_competencies) >= 1:
+                # 回傳前三項職能對應到 skill1, skill2, skill3
+                return (
+                    f"✅ 推薦成功：{', '.join(top_competencies[:3])}",
+                    top_competencies[0] if len(top_competencies) > 0 else "",
+                    top_competencies[1] if len(top_competencies) > 1 else "",
+                    top_competencies[2] if len(top_competencies) > 2 else ""
+                )
+            else:
+                return "⚠️ 無法推薦職能", "", "", ""
+        else:
+            return f"❌ 錯誤：{response.status_code}", "", "", ""
+    except Exception as e:
+        return f"❌ 錯誤：{e}", "", "", ""
 
 def compute_scores_and_explanations(course_skills, student_df, enrolled_list, blacklist, remote_keywords, island_keywords):
     enrolled_df = pd.DataFrame(enrolled_list)
@@ -113,13 +148,14 @@ def compute_scores_and_explanations(course_skills, student_df, enrolled_list, bl
     student_df["姓名"] = student_df["姓名"].fillna("NaN").astype(str)
     all_skill_columns = student_df.columns.difference(["姓名", "電子信箱"])
 
-    for _, row in enrolled_df.iterrows():
+    for idx, row in enrolled_df.iterrows():
         name = row.get("userName", "NaN")
         email = row.get("email", "NaN")
         gender = row.get("gender", "")
-        organ = row.get("organ", "")
-        phone = row.get("phone", "")
-        mobile = row.get("mobile", "")
+        organ = str(row.get("organ", "") or "")
+        phone = str(row.get("phone", "") or "")
+        mobile = str(row.get("mobile", "") or "")
+        order = row.get("報名順序", idx + 1)  # fallback just in case
 
         match = student_df[(student_df["姓名"] == name) & (student_df["電子信箱"] == email)]
         if match.empty:
@@ -163,6 +199,7 @@ def compute_scores_and_explanations(course_skills, student_df, enrolled_list, bl
         explanation = "，".join(explain_parts) + f" → 共得 {total_score} 分"
 
         results.append({
+            "報名順序": order,
             "姓名": name,
             "電子信箱": email,
             "性別": gender,
@@ -174,92 +211,239 @@ def compute_scores_and_explanations(course_skills, student_df, enrolled_list, bl
         })
 
     df = pd.DataFrame(results)
-    df.insert(0, "流水號", range(1, len(df) + 1))
-    return df.sort_values(by=["總分", "職能指標總和"], ascending=[False, True])
+    df = df.rename(columns={
+        "總分": "推薦總分",
+        "職能指標總和": "職能總分"
+    })
 
-# === Gradio UI ===
+    # 排序邏輯：推薦總分高 ➜ 職能總分低 ➜ 報名順序早
+    df = df.sort_values(
+        by=["推薦總分", "職能總分", "報名順序"],
+        ascending=[False, True, True]
+    )
+    cols = ["報名順序"] + [col for col in df.columns if col != "報名順序"]
+    df = df[cols]
+
+    return df
+
+def normalize_phone(text):
+    if not text or pd.isna(text):
+        return ""
+    text = str(text).strip()
+    text = re.sub(r'\s+', '', text)
+    text = re.sub(r'[轉分機]+', '#', text)
+    text = re.sub(r'[（(](\d{2,4})[)）](\d+)', r'\1-\2', text)
+    text = re.sub(r'^(\d{2,4})(\d{6,8})$', r'\1-\2', text)
+    text = re.sub(r'[^\d\-#]', '', text)
+    if text.startswith("00-"):
+        return ""
+    text = re.sub(r'#([^\d]+)', '', text)
+    if text.count("#") > 1:
+        parts = text.split("#")
+        text = parts[0] + "#" + parts[1]
+    text = re.sub(r'^[-#]+|[-#]+$', '', text)
+    return text
+
+def fix_broken_csv_lines(file_bytes):
+    raw_text = file_bytes.decode('utf-8-sig')
+    lines = raw_text.splitlines()
+    fixed_lines = []
+    buffer = ""
+    expected_col_count = None
+
+    for line_num, line in enumerate(lines):
+        candidate = buffer + " " + line if buffer else line
+        try:
+            row = next(csv.reader([candidate], quotechar='"'))
+        except Exception as e:
+            raise ValueError(f"❌ 第 {line_num+1} 行格式錯誤：{e}")
+        if expected_col_count is None and len(row) > 1:
+            expected_col_count = len(row)
+        if len(row) < expected_col_count:
+            buffer = candidate
+            continue
+        elif len(row) > expected_col_count:
+            fixed_lines.append(candidate)
+            buffer = ""
+            continue
+        else:
+            fixed_lines.append(candidate)
+            buffer = ""
+
+    if buffer:
+        fixed_lines.append(buffer)
+
+    df = pd.read_csv(StringIO("\n".join(fixed_lines)), quotechar='"')
+
+    if "連絡電話" in df.columns:
+        df["連絡電話"] = df["連絡電話"].apply(normalize_phone)
+    if "聯絡手機" in df.columns:
+        df["聯絡手機"] = df["聯絡手機"].apply(normalize_phone)
+
+    return df
+
+def load_enrolled_students_from_csv(file):
+    if file is None:
+        return [], "", "", ""
+
+    try:
+        df = fix_broken_csv_lines(file)
+    except Exception as e:
+        return [], f"❌ 檔案處理失敗：{e}", "（未能載入課程）", ""
+
+    df["報名順序"] = list(range(len(df), 0, -1))
+    df = df.sort_values(by="報名順序")
+    cols = ["報名順序"] + [col for col in df.columns if col != "報名順序"]
+    df = df[cols]
+
+    df["姓名"] = df.get("姓名", "").fillna("NaN")
+    df["電子信箱"] = df.get("電子信箱", "").fillna("NaN")
+
+    students = [
+        {
+            "userName": row.get("姓名", "NaN"),
+            "email": row.get("電子信箱", "NaN"),
+            "gender": row.get("性別", ""),
+            "organ": row.get("機關名稱", ""),
+            "phone": row.get("連絡電話", ""),
+            "mobile": row.get("聯絡手機", "")
+        } for _, row in df.iterrows()
+    ]
+
+    total_count = len(df)
+    male_count = len(df[df["性別"] == "男"]) if "性別" in df.columns else 0
+    female_count = len(df[df["性別"] == "女"]) if "性別" in df.columns else 0
+    course_name = df["課程名稱"].dropna().iloc[0] if "課程名稱" in df.columns and not df["課程名稱"].dropna().empty else "（無課程名稱）"
+    email_missing = df["電子信箱"].isin(["", "NaN"]).sum()
+    email_duplicated = df["電子信箱"].duplicated().sum()
+
+    phone_missing = 0
+    if "連絡電話" in df.columns and "聯絡手機" in df.columns:
+        phone_missing = df[
+            (df["連絡電話"].fillna("").str.strip() == "") &
+            (df["聯絡手機"].fillna("").str.strip() == "")
+        ].shape[0]
+
+    log_text = f"""📘 課程名稱：{course_name}
+👥 報名人數：{total_count} 位
+👨 男性：{male_count} 位
+👩 女性：{female_count} 位
+📧 缺漏 Email：{email_missing} 筆
+📛 重複 Email：{email_duplicated} 筆
+📞 缺漏電話：{phone_missing} 筆"""
+
+    return students, log_text, course_name, course_name
+
+def analyze_competency(file, enrolled_students, skill1, skill2, skill3):
+    if file is None or not enrolled_students:
+        return pd.DataFrame(), None, ""
+
+    try:
+        student_df = pd.read_excel(file.name)
+    except Exception as e:
+        return pd.DataFrame(), None, f"❌ 職能檔案讀取錯誤：{e}"
+
+    gpt_course_skills = [s for s in [skill1, skill2, skill3] if s.strip() != ""]
+    if not gpt_course_skills:
+        return pd.DataFrame(), None, "⚠️ 請至少輸入一項職能指標"
+
+    scored = compute_scores_and_explanations(
+        course_skills=gpt_course_skills,
+        student_df=student_df,
+        enrolled_list=enrolled_students,
+        blacklist=blacklist_names,
+        remote_keywords=remote_area_keywords,
+        island_keywords=island_area_keywords
+    )
+    return scored, scored, gr.update()
+
 def setup_gradio_interface():
-    with gr.Blocks(title="課程報名與職能推薦分析") as demo:
-        gr.Markdown("## 📥 上傳報名名單與學員職能指標")
+    with gr.Blocks(
+        title="課程報名與職能推薦分析",
+        theme = gr.themes.Origin(
+            primary_hue="teal",
+            secondary_hue="violet",
+        )
+    ) as demo:
+        gr.Markdown("# 課程報名與職能推薦分析")
 
-        with gr.Row():
-            enrolled_file = gr.File(label="上傳：報名名單 CSV", file_types=[".csv"])
-            competency_file = gr.File(label="上傳：學員職能指標.xlsx", file_types=[".xlsx"])
+        with gr.Column():  # 主 Column，用於劃分 Step
 
-        enroll_log = gr.Text(label="📋 報名資訊 Log", interactive=False)
+            with gr.Group():
+                gr.Markdown("## Step 1: 匯入報名名單與職能指標")
+                gr.Markdown("📥 上傳報名名單與學員職能指標")
+                with gr.Row():
+                    enrolled_file = gr.File(label="上傳：報名名單 CSV", file_types=[".csv"], type="binary")
+                    competency_file = gr.File(label="上傳：學員職能指標.xlsx", file_types=[".xlsx"])
+                enroll_log = gr.Text(label="📋 報名資訊 Log", interactive=False)
 
-        gr.Markdown("### 🧠 請輸入課程需具備的職能指標（最多三項）")
-        with gr.Row():
-            skill1 = gr.Textbox(label="職能指標 1", placeholder="例如：資料管理")
-            skill2 = gr.Textbox(label="職能指標 2", placeholder="例如：資訊政策與新知")
-            skill3 = gr.Textbox(label="職能指標 3", placeholder="可留空")
+            with gr.Group():
+                gr.Markdown("## Step 2: 設定課程資訊與職能推薦")
+                gr.Markdown("📚 設定課程資訊")
+                with gr.Row():
+                    course_title_input = gr.Textbox(label="課程名稱")
+                    course_hour_input = gr.Textbox(label="課程時數")
+                with gr.Row():
+                    course_intro_input = gr.Textbox(label="課程簡介")
+                with gr.Row():
+                    get_skills_btn = gr.Button("🧠 計算職能指標")
+                with gr.Row():
+                    skill_recommend_log = gr.Textbox(label="推薦狀態", interactive=False)
+                gr.Markdown("### 🧠 課程職能指標 (可手動調整)")
+                with gr.Row():
+                    skill1 = gr.Textbox(label="職能指標 1")
+                    skill2 = gr.Textbox(label="職能指標 2")
+                    skill3 = gr.Textbox(label="職能指標 3")
 
-        analyze_btn = gr.Button("🧮 分析職能推薦分數")
-        scored_table = gr.Dataframe(label="📊 個別學員推薦說明", wrap=True)
+            with gr.Group():
+                gr.Markdown("## Step 3: 分析職能推薦分數")
+                gr.Markdown("🧮 分析職能推薦分數")
+                analyze_btn = gr.Button("🧮 職能推薦分析")
+                scored_table = gr.Dataframe(label="📊 個別學員推薦說明", wrap=True)
 
-        with gr.Row():
-            total_number = gr.Number(label="正取人數", value=30)
-            male_ratio = gr.Number(label="男性人數", value=20)
-            female_ratio = gr.Number(label="女性人數", value=10)
+            with gr.Group():
+                gr.Markdown("## Step 4: 設定錄取人數與產生名單")
+                gr.Markdown("✅ 設定錄取人數與產生名單")
+                with gr.Row():
+                    total_number = gr.Number(label="正取總人數", value=30, precision=0)
+                    female_count = gr.Number(label="女性錄取人數", value=10, precision=0)
+                    male_count = gr.Number(label="男性錄取人數", value=20, precision=0)
 
-        check_btn = gr.Button("🛡️ 資料檢查")
-        log_output = gr.Textbox(label="🪵 Log 訊息", lines=6, interactive=False)
-        select_btn = gr.Button("✅ 產生正取與候補名單", interactive=False)
-        final_selection = gr.Dataframe(label="🎉 正取名單")
-        waitlist_selection = gr.Dataframe(label="🕓 候補名單")
+                check_btn = gr.Button("🛡️ 資料檢查")
+                log_output = gr.Textbox(label="🪵 Log 訊息", lines=6, interactive=False)
+                select_btn = gr.Button("產生正取與候補名單", interactive=False)
+                with gr.Row():
+                    final_selection = gr.Dataframe(label="🎉 正取名單")
+                    waitlist_selection = gr.Dataframe(label="🕓 候補名單")
 
-        export_btn = gr.Button("⬇️ 匯出 Excel（含正取/候補）")
-        file_output = gr.File(label="下載 Excel 檔案")
-        export_log_output = gr.Textbox(label="📤 匯出狀態 Log", lines=2, interactive=False)
+            with gr.Group():
+                gr.Markdown("## Step 5: 匯出名單")
+                gr.Markdown("⬇️ 匯出名單")
+                export_btn = gr.Button("匯出 Excel（含正取/候補）")
+                file_output = gr.File(label="下載 Excel 檔案")
+                export_log_output = gr.Textbox(label="📤 匯出狀態 Log", lines=2, interactive=False)
 
+        # State (用於跨步驟傳遞資料)
         scored_result_state = gr.State()
         enrolled_students_state = gr.State()
         course_name_state = gr.State()
 
-        def load_enrolled_students_from_csv(file):
-            if file is None:
-                return [], "", ""
-            df = pd.read_csv(file)
-            df["姓名"] = df.get("姓名", "").fillna("NaN")
-            df["電子信箱"] = df.get("電子信箱", "").fillna("NaN")
-            students = [
-                {
-                    "userName": row.get("姓名", "NaN"),
-                    "email": row.get("電子信箱", "NaN"),
-                    "gender": row.get("性別", ""),
-                    "organ": row.get("機關名稱", ""),
-                    "phone": row.get("聯絡電話", ""),
-                    "mobile": row.get("聯絡手機", "")
-                } for _, row in df.iterrows()
-            ]
-            course_name = df["課程名稱"].dropna().iloc[0] if "課程名稱" in df.columns else "課程名單"
-            total_count = len(df)
-            male_count = len(df[df["性別"] == "男"])
-            female_count = len(df[df["性別"] == "女"])
-            log_text = f"📘 課程名稱：{course_name}\n👥 報名人數：{total_count} 位\n👨 男性：{male_count} 位\n👩 女性：{female_count} 位"
-            return students, log_text, course_name
-
-        def analyze_competency(file, enrolled_students, skill1, skill2, skill3):
-            if file is None or not enrolled_students:
-                return pd.DataFrame(), None, ""
-            student_df = pd.read_excel(file)
-            gpt_course_skills = [s for s in [skill1, skill2, skill3] if s.strip() != ""]
-            if not gpt_course_skills:
-                return pd.DataFrame(), None, "⚠️ 請至少輸入一項職能指標"
-            scored = compute_scores_and_explanations(
-                course_skills=gpt_course_skills,
-                student_df=student_df,
-                enrolled_list=enrolled_students,
-                blacklist=blacklist_names,
-                remote_keywords=remote_area_keywords,
-                island_keywords=island_area_keywords
-            )
-            return scored, scored, gr.update()
-
+        # Events
         enrolled_file.change(
             fn=load_enrolled_students_from_csv,
             inputs=[enrolled_file],
-            outputs=[enrolled_students_state, enroll_log, course_name_state]
+            outputs=[
+                enrolled_students_state,
+                enroll_log,
+                course_name_state,
+                course_title_input
+            ]
+        )
+
+        get_skills_btn.click(
+            fn=call_api_and_fill_skills,
+            inputs=[course_title_input, course_intro_input, course_hour_input],
+            outputs=[skill_recommend_log, skill1, skill2, skill3]
         )
 
         analyze_btn.click(
@@ -270,13 +454,13 @@ def setup_gradio_interface():
 
         check_btn.click(
             fn=precheck_constraints,
-            inputs=[enrolled_students_state, scored_result_state, total_number, female_ratio, male_ratio],
+            inputs=[enrolled_students_state, scored_result_state, total_number, female_count, male_count],
             outputs=[log_output, select_btn]
         )
 
         select_btn.click(
-            fn=generate_final_list,
-            inputs=[scored_result_state, total_number, female_ratio, male_ratio],
+            fn=handle_final_selection,
+            inputs=[scored_result_state, total_number, female_count, male_count],
             outputs=[final_selection, waitlist_selection, scored_result_state, scored_table]
         )
 
@@ -288,14 +472,12 @@ def setup_gradio_interface():
 
         return demo
 
-# First, try importing gradio. If it fails, attempt to install it.
 try:
     import gradio as gr
 except ImportError:
     import sys
     import gradio as gr
 
-# Run the interface
 if __name__ == "__main__":
     demo = setup_gradio_interface()
     port = int(os.environ.get("PORT", 7860))
