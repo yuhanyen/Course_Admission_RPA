@@ -287,7 +287,7 @@ def load_enrolled_students_from_csv(file):
         return [], "", "", ""
 
     try:
-        df = pd.read_csv(file.name)
+        df = fix_broken_csv_lines(file)
     except Exception as e:
         return [], f"❌ 檔案處理失敗：{e}", "（未能載入課程）", ""
 
