@@ -145,13 +145,6 @@ POST https://rd-ai-knowledge-navigator.onrender.com/process
 - 清華大學教育學院 兼任助理教授
 - 公務學院 AI 整合專案顧問
 - 教育科技與 AI 專案開發者
- 
-
----
-
-## 🏁 授權條款
-
-本專案以 **MIT License** 開源，歡迎修改與擴充使用。
 
 ---
 
